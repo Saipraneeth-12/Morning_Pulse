@@ -136,6 +136,32 @@ async def competitor_alerts(role: str = "Institute Owner"):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.get("/trends")
+async def trends_forecast(role: str = "Institute Owner"):
+    """Generate real-time trend forecasts based on scraped news and AI analysis."""
+    cache_key = f"trends_{role}"
+    if cache_key in _cache:
+        return _cache[cache_key]
+    
+    try:
+        # Get fresh news data
+        loop = asyncio.get_event_loop()
+        news = await loop.run_in_executor(executor, scrape_news, role)
+        if not news:
+            raise ValueError("No articles scraped for trend analysis")
+        
+        news = await loop.run_in_executor(executor, clean_articles, news)
+        
+        # Generate trend forecast using Gemini
+        from gemini_processor import generate_trends_forecast
+        result = await loop.run_in_executor(executor, generate_trends_forecast, news, role)
+        
+        _cache[cache_key] = result
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 class ChatMessage(BaseModel):
     role:        str
     message:     str
