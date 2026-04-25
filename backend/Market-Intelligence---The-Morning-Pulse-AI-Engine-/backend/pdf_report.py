@@ -1,8 +1,10 @@
-"""
-pdf_report.py — Morning Pulse AI
-Poster-style 1-page report with simple language for non-technical readers.
+﻿"""
+pdf_report.py - Morning Pulse AI
+Premium executive intelligence report with 4 sections:
+1. Competitor Updates  2. Pain Points  3. Trends  4. Suggested Actions
 """
 import io
+import textwrap
 from datetime import datetime
 
 from reportlab.lib import colors
@@ -11,390 +13,457 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import (
-    BaseDocTemplate, Frame, HRFlowable, PageTemplate,
-    Paragraph, Spacer, Table, TableStyle,
+    BaseDocTemplate, Frame, PageTemplate, Paragraph,
+    Spacer, Table, TableStyle, HRFlowable, KeepTogether,
 )
 
-# ── Poster color palette ──────────────────────────────────────────────────────
-C_BG        = colors.white
-C_HEADER    = colors.HexColor("#1e3a8a")  # Deep blue
-C_ACCENT    = colors.HexColor("#3b82f6")  # Bright blue
-C_TEXT      = colors.HexColor("#1f2937")  # Dark gray
-C_MUTED     = colors.HexColor("#6b7280")  # Medium gray
-C_BORDER    = colors.HexColor("#e5e7eb")  # Light gray
-C_RED       = colors.HexColor("#dc2626")  # Alert red
-C_GREEN     = colors.HexColor("#059669")  # Success green
-C_AMBER     = colors.HexColor("#f59e0b")  # Warning amber
-C_HIGHLIGHT = colors.HexColor("#eff6ff")  # Light blue background
+# ── Palette ───────────────────────────────────────────────────────────────────
+C_BG       = colors.white
+C_NAVY     = colors.HexColor("#0f172a")
+C_BLUE     = colors.HexColor("#3b82f6")
+C_INDIGO   = colors.HexColor("#6366f1")
+C_RED      = colors.HexColor("#dc2626")
+C_AMBER    = colors.HexColor("#d97706")
+C_GREEN    = colors.HexColor("#16a34a")
+C_PURPLE   = colors.HexColor("#7c3aed")
+C_TEAL     = colors.HexColor("#0891b2")
+C_GRAY     = colors.HexColor("#64748b")
+C_LGRAY    = colors.HexColor("#f1f5f9")
+C_BORDER   = colors.HexColor("#e2e8f0")
+C_TEXT     = colors.HexColor("#1e293b")
+C_MUTED    = colors.HexColor("#475569")
 
-W, H = A4
-MARGIN = 8 * mm  # Minimal margins for full-page coverage
+W, H   = A4
+MARGIN = 18 * mm
 
+SECTION_COLORS = {
+    "competitor": C_RED,
+    "pain":       C_AMBER,
+    "trends":     C_PURPLE,
+    "actions":    C_GREEN,
+}
 
-def _style(name, **kw):
+def _s(name, **kw):
     base = getSampleStyleSheet()["Normal"]
     return ParagraphStyle(name, parent=base, **kw)
 
+S = {
+    "title":    _s("t",  fontSize=26, textColor=colors.white, fontName="Helvetica-Bold",
+                   alignment=TA_CENTER, leading=30),
+    "subtitle": _s("st", fontSize=10, textColor=colors.HexColor("#94a3b8"),
+                   alignment=TA_CENTER, leading=13),
+    "date":     _s("dt", fontSize=9,  textColor=colors.HexColor("#64748b"),
+                   alignment=TA_CENTER),
+    "sec_head": _s("sh", fontSize=13, textColor=colors.white, fontName="Helvetica-Bold",
+                   leading=16),
+    "card_title":_s("ct",fontSize=10, textColor=C_NAVY, fontName="Helvetica-Bold", leading=13),
+    "card_body": _s("cb",fontSize=8.5,textColor=C_TEXT, leading=11.5, alignment=TA_JUSTIFY),
+    "bullet":    _s("bl",fontSize=8.5,textColor=C_TEXT, leading=11, leftIndent=10),
+    "badge":     _s("bg",fontSize=7,  textColor=colors.white, fontName="Helvetica-Bold",
+                   alignment=TA_CENTER),
+    "meta":      _s("mt",fontSize=7.5,textColor=C_MUTED, leading=10),
+    "action":    _s("ac",fontSize=8.5,textColor=C_TEXT, leading=11.5),
+    "fallback":  _s("fb",fontSize=9,  textColor=C_MUTED, leading=12, fontName="Helvetica-Oblique"),
+}
 
-# Larger, more readable fonts
-S_POSTER_TITLE = _style("poster_title", fontSize=28, textColor=colors.white, leading=32, 
-                        alignment=TA_CENTER, fontName="Helvetica-Bold")
-S_SUBTITLE     = _style("subtitle", fontSize=12, textColor=colors.white, leading=14, 
-                        alignment=TA_CENTER)
-S_SECTION      = _style("section", fontSize=13, textColor=C_HEADER, leading=16, 
-                        fontName="Helvetica-Bold", spaceBefore=3, spaceAfter=2)
-S_BODY         = _style("body", fontSize=10, textColor=C_TEXT, leading=13, 
-                        alignment=TA_JUSTIFY)
-S_BULLET       = _style("bullet", fontSize=10, textColor=C_TEXT, leading=12.5, 
-                        leftIndent=10, bulletIndent=0)
-S_HIGHLIGHT    = _style("highlight", fontSize=11, textColor=C_HEADER, leading=14, 
-                        fontName="Helvetica-Bold")
+def _sp(h=4):  return Spacer(1, h)
+def _hr(c=C_BORDER, t=0.5): return HRFlowable(width="100%", thickness=t, color=c, spaceAfter=2, spaceBefore=2)
 
+def _wrap(text, max_chars=120):
+    if not text: return ""
+    text = str(text).strip()
+    if len(text) <= max_chars: return text
+    return textwrap.fill(text, max_chars)
 
-def _hr(color=C_BORDER, thickness=1):
-    return HRFlowable(width="100%", thickness=thickness, color=color, 
-                      spaceAfter=2, spaceBefore=2)
+def _clean(text, max_words=30):
+    if not text: return ""
+    words = str(text).strip().split()
+    result = " ".join(words[:max_words])
+    if len(words) > max_words and not result.endswith((".", "!", "?")):
+        result += "."
+    return result
 
+def _badge_cell(label, color):
+    return Table(
+        [[Paragraph(label, S["badge"])]],
+        colWidths=[18*mm],
+        style=TableStyle([
+            ("BACKGROUND", (0,0), (-1,-1), color),
+            ("ROUNDEDCORNERS", [3]),
+            ("TOPPADDING",    (0,0), (-1,-1), 2),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 2),
+            ("LEFTPADDING",   (0,0), (-1,-1), 4),
+            ("RIGHTPADDING",  (0,0), (-1,-1), 4),
+        ])
+    )
 
-def _sp(h=3):
-    return Spacer(1, h)
+def _priority_badge(urgency):
+    if urgency >= 8:   return _badge_cell("HIGH",   C_RED)
+    if urgency >= 5:   return _badge_cell("MEDIUM", C_AMBER)
+    return                    _badge_cell("LOW",    C_GREEN)
 
-
-class _PosterPage(PageTemplate):
-    def __init__(self, doc):
-        # Full page coverage with minimal margins
-        frame = Frame(MARGIN, MARGIN, W - 2*MARGIN, H - 2*MARGIN,
+class _Page(PageTemplate):
+    def __init__(self, doc, role, date_str):
+        self.role     = role
+        self.date_str = date_str
+        frame = Frame(MARGIN, 14*mm, W - 2*MARGIN, H - 2*MARGIN - 14*mm,
                       leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
-        super().__init__("poster", [frame])
+        super().__init__("main", [frame])
 
     def beforeDrawPage(self, canvas, doc):
         canvas.saveState()
-        # White background
         canvas.setFillColor(C_BG)
         canvas.rect(0, 0, W, H, fill=1, stroke=0)
-        
-        # Large top banner covering more space
-        canvas.setFillColor(C_HEADER)
-        canvas.rect(0, H - 35*mm, W, 35*mm, fill=1, stroke=0)
-        
-        # Footer bar
-        canvas.setFillColor(C_HEADER)
-        canvas.rect(0, 0, W, 10*mm, fill=1, stroke=0)
-        canvas.setFont("Helvetica", 8)
-        canvas.setFillColor(colors.white)
-        canvas.drawString(MARGIN, 4*mm, "Morning Pulse AI  ·  Daily Intelligence Report")
-        canvas.drawRightString(W - MARGIN, 4*mm, 
-                              datetime.now().strftime('%B %d, %Y'))
+        # Footer
+        canvas.setFillColor(C_LGRAY)
+        canvas.rect(0, 0, W, 13*mm, fill=1, stroke=0)
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(C_GRAY)
+        canvas.drawString(MARGIN, 5*mm, f"Morning Pulse AI  ·  {self.role}  ·  {self.date_str}  ·  Confidential")
+        canvas.drawRightString(W - MARGIN, 5*mm, f"Page {doc.page}")
         canvas.restoreState()
 
+def _section_banner(title, icon, color, col_w):
+    banner = Table(
+        [[Paragraph(f"{icon}  {title}", S["sec_head"])]],
+        colWidths=[col_w],
+        style=TableStyle([
+            ("BACKGROUND",    (0,0), (-1,-1), color),
+            ("TOPPADDING",    (0,0), (-1,-1), 10),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 10),
+            ("LEFTPADDING",   (0,0), (-1,-1), 14),
+            ("RIGHTPADDING",  (0,0), (-1,-1), 14),
+            ("ROUNDEDCORNERS",[6]),
+        ])
+    )
+    return banner
 
-def _simplify_text(text, max_words=20):
-    """
-    Simplify and shorten text for non-technical readers.
-    Remove jargon, keep it simple.
-    """
-    if not text:
-        return ""
-    
-    # Remove common technical jargon
-    replacements = {
-        "leverage": "use",
-        "utilize": "use",
-        "implement": "start",
-        "optimize": "improve",
-        "synergy": "teamwork",
-        "paradigm": "approach",
-        "disruptive": "new",
-        "innovative": "new",
-        "cutting-edge": "latest",
-        "state-of-the-art": "best",
-        "scalable": "flexible",
-        "robust": "strong",
-        "seamless": "smooth",
-        "holistic": "complete",
-    }
-    
-    text_lower = text.lower()
-    for old, new in replacements.items():
-        text_lower = text_lower.replace(old, new)
-    
-    # Capitalize first letter
-    text = text_lower[0].upper() + text_lower[1:] if text_lower else ""
-    
-    # Limit words
-    words = text.split()
-    if len(words) > max_words:
-        return " ".join(words[:max_words]) + "..."
-    return text
+def _article_card(article, idx, col_w, accent):
+    urgency = article.get("urgency_score", 5)
+    title   = _wrap(article.get("title", ""), 90)
+    summary = _clean(article.get("short_summary", "") or article.get("what_happened", ""), 35)
+    action  = _clean(article.get("recommended_action", ""), 30)
+    source  = article.get("source", "")
+    date    = article.get("published_date", "")
+    link    = article.get("link", "")
 
+    meta_parts = []
+    if source: meta_parts.append(source)
+    if date:   meta_parts.append(date)
+    meta_str = "  ·  ".join(meta_parts)
 
-def _create_priority_box(number, title, action, urgency):
-    """Create a visual priority box with clear title."""
-    # Color based on urgency
-    if urgency >= 8:
-        bg_color = colors.HexColor("#fee2e2")  # Light red
-        border_color = C_RED
-        urgency_text = "🔴 HIGH PRIORITY"
-    elif urgency >= 5:
-        bg_color = colors.HexColor("#fef3c7")  # Light amber
-        border_color = C_AMBER
-        urgency_text = "🟡 MEDIUM PRIORITY"
-    else:
-        bg_color = colors.HexColor("#dbeafe")  # Light blue
-        border_color = C_ACCENT
-        urgency_text = "🟢 LOW PRIORITY"
-    
-    # Simplify text
-    simple_title = _simplify_text(title, 18)
-    simple_action = _simplify_text(action, 22)
-    
-    content = [
-        Paragraph(f"<b>#{number}</b>", 
-                 _style("pnum", fontSize=16, textColor=border_color, 
-                       fontName="Helvetica-Bold")),
-        _sp(2),
-        Paragraph(f"<b>What Happened:</b>", 
-                 _style("plabel", fontSize=9, textColor=C_MUTED, 
-                       fontName="Helvetica-Bold")),
-        Paragraph(simple_title, 
-                 _style("ptitle", fontSize=11, textColor=C_HEADER, 
-                       fontName="Helvetica-Bold", leading=14)),
-        _sp(3),
-        Paragraph(f"<b>What You Should Do:</b>", 
-                 _style("plabel2", fontSize=9, textColor=C_MUTED, 
-                       fontName="Helvetica-Bold")),
-        Paragraph(simple_action, 
-                 _style("paction", fontSize=10, textColor=C_TEXT, leading=13)),
-        _sp(3),
-        Paragraph(urgency_text, 
-                 _style("purg", fontSize=9, textColor=border_color, 
-                       fontName="Helvetica-Bold")),
+    inner = [
+        [_priority_badge(urgency),
+         Paragraph(f"<b>{idx}.</b> {title}", S["card_title"]),
+         Paragraph("", S["meta"])],
     ]
-    
-    return Table([[content]], colWidths=[W - 2*MARGIN - 10],
-                style=TableStyle([
-                    ("BACKGROUND", (0,0), (-1,-1), bg_color),
-                    ("BOX", (0,0), (-1,-1), 3, border_color),
-                    ("LEFTPADDING", (0,0), (-1,-1), 12),
-                    ("RIGHTPADDING", (0,0), (-1,-1), 12),
-                    ("TOPPADDING", (0,0), (-1,-1), 10),
-                    ("BOTTOMPADDING", (0,0), (-1,-1), 10),
-                    ("VALIGN", (0,0), (-1,-1), "TOP"),
-                ]))
+    if summary:
+        inner.append([Paragraph("", S["meta"]),
+                      Paragraph(summary, S["card_body"]),
+                      Paragraph("", S["meta"])])
+    if action:
+        inner.append([Paragraph("", S["meta"]),
+                      Paragraph(f"<b>Action:</b> {action}", S["action"]),
+                      Paragraph("", S["meta"])])
+    if meta_str:
+        inner.append([Paragraph("", S["meta"]),
+                      Paragraph(meta_str, S["meta"]),
+                      Paragraph("", S["meta"])])
 
+    card = Table(inner, colWidths=[20*mm, col_w - 24*mm, 4*mm],
+                 style=TableStyle([
+                     ("VALIGN",       (0,0), (-1,-1), "TOP"),
+                     ("LEFTPADDING",  (0,0), (-1,-1), 0),
+                     ("RIGHTPADDING", (0,0), (-1,-1), 0),
+                     ("TOPPADDING",   (0,0), (-1,-1), 3),
+                     ("BOTTOMPADDING",(0,0), (-1,-1), 3),
+                 ]))
+
+    wrapper = Table([[card]], colWidths=[col_w],
+                    style=TableStyle([
+                        ("BACKGROUND",    (0,0), (-1,-1), C_LGRAY),
+                        ("BOX",           (0,0), (-1,-1), 1.5, accent),
+                        ("LEFTPADDING",   (0,0), (-1,-1), 10),
+                        ("RIGHTPADDING",  (0,0), (-1,-1), 10),
+                        ("TOPPADDING",    (0,0), (-1,-1), 8),
+                        ("BOTTOMPADDING", (0,0), (-1,-1), 8),
+                        ("ROUNDEDCORNERS",[5]),
+                    ]))
+    return wrapper
+
+def _trend_card(trend_text, idx, col_w):
+    icons = ["📈", "🤖", "🎓", "💡", "🔥", "⚡", "🌐", "🚀"]
+    icon  = icons[idx % len(icons)]
+    text  = _clean(trend_text, 30)
+    row   = Table(
+        [[Paragraph(icon, _s("ti", fontSize=14, leading=16)),
+          Paragraph(text, S["card_body"])]],
+        colWidths=[10*mm, col_w - 14*mm],
+        style=TableStyle([
+            ("VALIGN",       (0,0), (-1,-1), "MIDDLE"),
+            ("LEFTPADDING",  (0,0), (-1,-1), 0),
+            ("RIGHTPADDING", (0,0), (-1,-1), 0),
+            ("TOPPADDING",   (0,0), (-1,-1), 2),
+            ("BOTTOMPADDING",(0,0), (-1,-1), 2),
+        ])
+    )
+    wrapper = Table([[row]], colWidths=[col_w],
+                    style=TableStyle([
+                        ("BACKGROUND",    (0,0), (-1,-1), colors.HexColor("#faf5ff")),
+                        ("BOX",           (0,0), (-1,-1), 1, C_PURPLE),
+                        ("LEFTPADDING",   (0,0), (-1,-1), 10),
+                        ("RIGHTPADDING",  (0,0), (-1,-1), 10),
+                        ("TOPPADDING",    (0,0), (-1,-1), 7),
+                        ("BOTTOMPADDING", (0,0), (-1,-1), 7),
+                        ("ROUNDEDCORNERS",[5]),
+                    ]))
+    return wrapper
+
+def _action_card(action_text, idx, col_w):
+    text = _clean(action_text, 35)
+    row  = Table(
+        [[Table([[Paragraph(str(idx), _s("an", fontSize=9, textColor=colors.white,
+                                         fontName="Helvetica-Bold", alignment=TA_CENTER))]],
+                colWidths=[7*mm],
+                style=TableStyle([
+                    ("BACKGROUND",    (0,0), (-1,-1), C_GREEN),
+                    ("ROUNDEDCORNERS",[10]),
+                    ("TOPPADDING",    (0,0), (-1,-1), 2),
+                    ("BOTTOMPADDING", (0,0), (-1,-1), 2),
+                    ("LEFTPADDING",   (0,0), (-1,-1), 0),
+                    ("RIGHTPADDING",  (0,0), (-1,-1), 0),
+                ])),
+          Paragraph(text, S["action"])]],
+        colWidths=[10*mm, col_w - 14*mm],
+        style=TableStyle([
+            ("VALIGN",       (0,0), (-1,-1), "MIDDLE"),
+            ("LEFTPADDING",  (0,0), (-1,-1), 0),
+            ("RIGHTPADDING", (0,0), (-1,-1), 0),
+            ("TOPPADDING",   (0,0), (-1,-1), 2),
+            ("BOTTOMPADDING",(0,0), (-1,-1), 2),
+        ])
+    )
+    wrapper = Table([[row]], colWidths=[col_w],
+                    style=TableStyle([
+                        ("BACKGROUND",    (0,0), (-1,-1), colors.HexColor("#f0fdf4")),
+                        ("BOX",           (0,0), (-1,-1), 1, C_GREEN),
+                        ("LEFTPADDING",   (0,0), (-1,-1), 10),
+                        ("RIGHTPADDING",  (0,0), (-1,-1), 10),
+                        ("TOPPADDING",    (0,0), (-1,-1), 7),
+                        ("BOTTOMPADDING", (0,0), (-1,-1), 7),
+                        ("ROUNDEDCORNERS",[5]),
+                    ]))
+    return wrapper
+
+def _fallback_card(message, col_w, color):
+    return Table(
+        [[Paragraph(message, S["fallback"])]],
+        colWidths=[col_w],
+        style=TableStyle([
+            ("BACKGROUND",    (0,0), (-1,-1), C_LGRAY),
+            ("BOX",           (0,0), (-1,-1), 0.5, color),
+            ("LEFTPADDING",   (0,0), (-1,-1), 12),
+            ("RIGHTPADDING",  (0,0), (-1,-1), 12),
+            ("TOPPADDING",    (0,0), (-1,-1), 10),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 10),
+            ("ROUNDEDCORNERS",[5]),
+        ])
+    )
 
 def build_pdf(data: dict, role: str) -> bytes:
-    buf = io.BytesIO()
-    doc = BaseDocTemplate(buf, pagesize=A4,
-                          leftMargin=MARGIN, rightMargin=MARGIN,
-                          topMargin=35*mm, bottomMargin=12*mm)
-    doc.addPageTemplates([_PosterPage(doc)])
-
-    story = []
-    col_w = W - 2 * MARGIN
-    now = datetime.now()
+    buf      = io.BytesIO()
+    now      = datetime.now()
     date_str = now.strftime("%B %d, %Y")
 
-    # Extract data
-    fresh_articles = data.get("fresh", {}).get("top_articles", [])[:6]
-    
-    # Sort by urgency and get top 3 priorities
-    all_articles = sorted(fresh_articles, 
-                         key=lambda x: x.get("urgency_score", 0), 
-                         reverse=True)[:3]
-    
-    trends = data.get("top_trends", [])[:4]
-    opps = data.get("growth_opportunities", [])[:3]
-    threats = data.get("threats", [])[:3]
-    brief = data.get("daily_brief", "")
+    doc = BaseDocTemplate(
+        buf, pagesize=A4,
+        leftMargin=MARGIN, rightMargin=MARGIN,
+        topMargin=MARGIN,  bottomMargin=16*mm,
+    )
+    doc.addPageTemplates([_Page(doc, role, date_str)])
 
-    # ── POSTER HEADER ─────────────────────────────────────────────────────────
+    col_w = W - 2 * MARGIN
+    story = []
+
+    # ── HEADER BANNER ─────────────────────────────────────────────────────────
+    header = Table(
+        [[Paragraph("Morning Pulse AI", S["title"])],
+         [Paragraph("Daily Intelligence Report", S["subtitle"])],
+         [Paragraph(f"Prepared for: {role}  ·  {date_str}", S["date"])]],
+        colWidths=[col_w],
+        style=TableStyle([
+            ("BACKGROUND",    (0,0), (-1,-1), C_NAVY),
+            ("TOPPADDING",    (0,0), (-1,-1), 18),
+            ("BOTTOMPADDING", (0,0), (-1,-1), 18),
+            ("LEFTPADDING",   (0,0), (-1,-1), 16),
+            ("RIGHTPADDING",  (0,0), (-1,-1), 16),
+            ("ROUNDEDCORNERS",[8]),
+        ])
+    )
+    story += [header, _sp(10)]
+
+    # ── SCORECARD ─────────────────────────────────────────────────────────────
+    all_articles = (
+        data.get("fresh", {}).get("top_articles", []) +
+        data.get("trending", {}).get("top_articles", []) +
+        data.get("top_articles", [])
+    )
+    seen_t, unique_arts = set(), []
+    for a in all_articles:
+        t = a.get("title", "")
+        if t and t not in seen_t:
+            seen_t.add(t)
+            unique_arts.append(a)
+
+    competitor_arts = [a for a in unique_arts if a.get("_category") == "competitor"
+                       or any(k in a.get("source","").lower()
+                              for k in ["techcrunch","guardian","edsurge","newsdata","google news"])][:5]
+    pain_arts       = [a for a in unique_arts if a.get("_category") == "pain_point"
+                       or any(k in a.get("source","").lower()
+                              for k in ["reddit","linkedin"])][:4]
+    trends_list     = (data.get("top_trends") or data.get("fresh",{}).get("top_trends",[]))[:6]
+    actions_list    = []
+    for x in data.get("strategic_moves",[])[:3]:   actions_list.append(x)
+    for x in data.get("growth_opportunities",[])[:3]:
+        if x not in actions_list: actions_list.append(x)
+    for a in unique_arts[:3]:
+        act = a.get("recommended_action","")
+        if act and act not in actions_list: actions_list.append(act)
+    actions_list = actions_list[:6]
+
+    high_count = sum(1 for a in unique_arts if a.get("urgency_score",0) >= 8)
+
+    score_data = [[
+        Table([[Paragraph(str(len(competitor_arts)), _s("sv", fontSize=20, textColor=C_RED,
+                          fontName="Helvetica-Bold", alignment=TA_CENTER))],
+               [Paragraph("Competitor\nUpdates", _s("sl", fontSize=7, textColor=C_MUTED,
+                          alignment=TA_CENTER, leading=9))]],
+              colWidths=[col_w/4 - 4],
+              style=TableStyle([("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)])),
+        Table([[Paragraph(str(len(pain_arts)), _s("sv2", fontSize=20, textColor=C_AMBER,
+                          fontName="Helvetica-Bold", alignment=TA_CENTER))],
+               [Paragraph("Pain\nPoints", _s("sl2", fontSize=7, textColor=C_MUTED,
+                          alignment=TA_CENTER, leading=9))]],
+              colWidths=[col_w/4 - 4],
+              style=TableStyle([("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)])),
+        Table([[Paragraph(str(len(trends_list)), _s("sv3", fontSize=20, textColor=C_PURPLE,
+                          fontName="Helvetica-Bold", alignment=TA_CENTER))],
+               [Paragraph("Trends\nDetected", _s("sl3", fontSize=7, textColor=C_MUTED,
+                          alignment=TA_CENTER, leading=9))]],
+              colWidths=[col_w/4 - 4],
+              style=TableStyle([("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)])),
+        Table([[Paragraph(str(high_count), _s("sv4", fontSize=20, textColor=C_RED,
+                          fontName="Helvetica-Bold", alignment=TA_CENTER))],
+               [Paragraph("High\nPriority", _s("sl4", fontSize=7, textColor=C_MUTED,
+                          alignment=TA_CENTER, leading=9))]],
+              colWidths=[col_w/4 - 4],
+              style=TableStyle([("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6)])),
+    ]]
+    scorecard = Table(score_data, colWidths=[col_w/4]*4,
+                      style=TableStyle([
+                          ("BACKGROUND",    (0,0), (-1,-1), C_LGRAY),
+                          ("BOX",           (0,0), (-1,-1), 0.5, C_BORDER),
+                          ("INNERGRID",     (0,0), (-1,-1), 0.5, C_BORDER),
+                          ("VALIGN",        (0,0), (-1,-1), "MIDDLE"),
+                          ("TOPPADDING",    (0,0), (-1,-1), 0),
+                          ("BOTTOMPADDING", (0,0), (-1,-1), 0),
+                          ("LEFTPADDING",   (0,0), (-1,-1), 0),
+                          ("RIGHTPADDING",  (0,0), (-1,-1), 0),
+                      ]))
+    story += [scorecard, _sp(12)]
+
+    # ── SECTION 1: COMPETITOR UPDATES ─────────────────────────────────────────
     story += [
-        _sp(1),
-        Paragraph("📰 TODAY'S NEWS REPORT", S_POSTER_TITLE),
-        _sp(2),
-        Paragraph(f"Prepared for: {role}  •  {date_str}", S_SUBTITLE),
+        KeepTogether([_section_banner("1.  COMPETITOR UPDATES", "🏆", C_RED, col_w)]),
         _sp(6),
     ]
-
-    # ── OVERVIEW BOX ──────────────────────────────────────────────────────────
-    # Convert brief into bullet points
-    def _brief_to_bullets(text, max_bullets=3):
-        """Convert paragraph into simple bullet points."""
-        if not text:
-            return [
-                "No major news today",
-                "Check back tomorrow for updates",
-                "All systems running normally"
-            ]
-        
-        # Better sentence splitting using regex-like approach
-        import re
-        # Split on period, question mark, or exclamation followed by space
-        sentences = re.split(r'[.!?]\s+', text)
-        bullets = []
-        
-        for sentence in sentences[:max_bullets]:
-            sentence = sentence.strip().rstrip('.!?')
-            if sentence and len(sentence) > 10:  # Skip very short fragments
-                # Simplify and shorten to 12 words for readability
-                words = sentence.split()
-                if len(words) > 12:
-                    simple = ' '.join(words[:12]) + '...'
-                else:
-                    simple = sentence
-                # Apply text simplification
-                simple = _simplify_text(simple, 12)
-                bullets.append(simple)
-        
-        # Ensure we have at least 2 bullets
-        if len(bullets) == 0:
-            bullets.append("Review the priority news below")
-        if len(bullets) == 1:
-            bullets.append("Check detailed sections for more information")
-        
-        return bullets[:max_bullets]
-    
-    brief_bullets = _brief_to_bullets(brief, 3)
-    
-    overview_content = [
-        Paragraph("📋 WHAT HAPPENED TODAY - QUICK SUMMARY", S_SECTION),
-        _sp(3),
-    ]
-    
-    # Add bullet points with better styling
-    for bullet in brief_bullets:
-        overview_content.append(Paragraph(f"• {bullet}", 
-                                         _style("brief_bullet", fontSize=10, 
-                                               textColor=C_TEXT, leading=13, 
-                                               leftIndent=10, bulletIndent=0)))
-        overview_content.append(_sp(2))
-        overview_content.append(_sp(2))
-    
-    overview_table = Table([[overview_content]], colWidths=[col_w])
-    overview_table.setStyle(TableStyle([
-        ("BACKGROUND", (0,0), (-1,-1), C_HIGHLIGHT),
-        ("BOX", (0,0), (-1,-1), 2, C_ACCENT),
-        ("LEFTPADDING", (0,0), (-1,-1), 15),
-        ("RIGHTPADDING", (0,0), (-1,-1), 15),
-        ("TOPPADDING", (0,0), (-1,-1), 12),
-        ("BOTTOMPADDING", (0,0), (-1,-1), 12),
-    ]))
-    story.append(overview_table)
-    story.append(_sp(6))
-
-    # ── QUICK STATS ───────────────────────────────────────────────────────────
-    stats_data = [[
-        Paragraph(f"<b>{len(fresh_articles)}</b><br/><font size=9>New Stories<br/>Today</font>", 
-                 _style("stat", fontSize=18, textColor=C_GREEN, 
-                       alignment=TA_CENTER, leading=20, fontName="Helvetica-Bold")),
-        Paragraph(f"<b>{len([a for a in fresh_articles if a.get('urgency_score', 0) >= 8])}</b><br/><font size=9>Urgent<br/>Items</font>", 
-                 _style("stat", fontSize=18, textColor=C_RED, 
-                       alignment=TA_CENTER, leading=20, fontName="Helvetica-Bold")),
-        Paragraph(f"<b>{len(opps)}</b><br/><font size=9>New<br/>Opportunities</font>", 
-                 _style("stat", fontSize=18, textColor=C_ACCENT, 
-                       alignment=TA_CENTER, leading=20, fontName="Helvetica-Bold")),
-    ]]
-    
-    stats_table = Table(stats_data, colWidths=[col_w/3]*3)
-    stats_table.setStyle(TableStyle([
-        ("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#f9fafb")),
-        ("BOX", (0,0), (-1,-1), 1, C_BORDER),
-        ("INNERGRID", (0,0), (-1,-1), 1, C_BORDER),
-        ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
-        ("TOPPADDING", (0,0), (-1,-1), 10),
-        ("BOTTOMPADDING", (0,0), (-1,-1), 10),
-    ]))
-    story.append(stats_table)
-    story.append(_sp(6))
-
-    # ── TOP 3 PRIORITIES ──────────────────────────────────────────────────────
-    story.append(Paragraph("🎯 TOP 3 MOST IMPORTANT NEWS", S_SECTION))
-    story.append(_sp(4))
-    
-    for i, article in enumerate(all_articles, 1):
-        story.append(_create_priority_box(
-            number=i,
-            title=article.get('title', 'No title'),
-            action=article.get('recommended_action', 'Review this news'),
-            urgency=article.get('urgency_score', 5)
-        ))
-        story.append(_sp(4))
-
-    # ── KEY INSIGHTS ──────────────────────────────────────────────────────────
-    if trends:
-        story.append(Paragraph("💡 KEY THINGS TO REMEMBER", S_SECTION))
-        story.append(_sp(3))
-        for trend in trends[:3]:
-            simple_trend = _simplify_text(trend, 20)
-            story.append(Paragraph(f"• {simple_trend}", S_BULLET))
-            story.append(_sp(2))
-        story.append(_sp(5))
-
-    # ── OPPORTUNITIES & RISKS ─────────────────────────────────────────────────
-    left_col = []
-    right_col = []
-    
-    # Opportunities
-    if opps:
-        left_col.append(Paragraph("✅ GOOD NEWS - NEW OPPORTUNITIES", 
-                                 _style("opp_title", fontSize=12, 
-                                       textColor=C_GREEN, 
-                                       fontName="Helvetica-Bold")))
-        left_col.append(_sp(3))
-        for opp in opps[:3]:
-            simple_opp = _simplify_text(opp, 18)
-            left_col.append(Paragraph(f"• {simple_opp}", 
-                                     _style("opp", fontSize=10, textColor=C_TEXT, 
-                                           leading=13, leftIndent=10)))
-            left_col.append(_sp(2))
-    
-    # Threats/Risks
-    if threats:
-        right_col.append(Paragraph("⚠️ WATCH OUT - POTENTIAL RISKS", 
-                                  _style("risk_title", fontSize=12, 
-                                        textColor=C_RED, 
-                                        fontName="Helvetica-Bold")))
-        right_col.append(_sp(3))
-        for threat in threats[:3]:
-            simple_threat = _simplify_text(threat, 18)
-            right_col.append(Paragraph(f"• {simple_threat}", 
-                                      _style("risk", fontSize=10, textColor=C_TEXT, 
-                                            leading=13, leftIndent=10)))
-            right_col.append(_sp(2))
-    
-    # Create two-column layout
-    if left_col or right_col:
-        two_col_data = [[left_col, right_col]]
-        two_col_table = Table(two_col_data, colWidths=[col_w/2 - 8, col_w/2 - 8])
-        two_col_table.setStyle(TableStyle([
-            ("VALIGN", (0,0), (-1,-1), "TOP"),
-            ("LEFTPADDING", (0,0), (0,0), 0),
-            ("RIGHTPADDING", (1,0), (1,0), 0),
-        ]))
-        story.append(two_col_table)
-        story.append(_sp(5))
-
-    # ── BOTTOM LINE ───────────────────────────────────────────────────────────
-    story.append(_hr(C_ACCENT, 2))
-    story.append(_sp(3))
-    
-    # Simple conclusion
-    urgent_count = len([a for a in fresh_articles if a.get('urgency_score', 0) >= 8])
-    if urgent_count > 0:
-        conclusion = f"Action needed: {urgent_count} urgent items require immediate attention today."
-    elif len(opps) > len(threats):
-        conclusion = f"Good news: {len(opps)} new opportunities identified. Time to take action."
+    if competitor_arts:
+        for i, art in enumerate(competitor_arts, 1):
+            story += [KeepTogether([_article_card(art, i, col_w, C_RED)]), _sp(5)]
     else:
-        conclusion = f"Stay informed: {len(fresh_articles)} new updates to review today."
+        story += [_fallback_card(
+            "No major competitor updates detected today. The market appears stable. "
+            "Monitor competitor channels for product launches, pricing changes, and funding announcements.",
+            col_w, C_RED), _sp(5)]
 
-    story.append(Paragraph(
-        f"<b>BOTTOM LINE:</b> {conclusion}",
-        _style("conclusion", fontSize=9, textColor=C_HEADER, leading=11, 
-              fontName="Helvetica-Bold")
-    ))
+    story += [_sp(6)]
 
-    # ── BUILD ─────────────────────────────────────────────────────────────────
+    # ── SECTION 2: PAIN POINTS ────────────────────────────────────────────────
+    story += [
+        KeepTogether([_section_banner("2.  USER PAIN POINTS", "😤", C_AMBER, col_w)]),
+        _sp(6),
+    ]
+    if pain_arts:
+        for i, art in enumerate(pain_arts, 1):
+            story += [KeepTogether([_article_card(art, i, col_w, C_AMBER)]), _sp(5)]
+    else:
+        story += [_fallback_card(
+            "No significant user pain points surfaced today. "
+            "Common friction areas to monitor: grading workload, LMS integration issues, "
+            "parent communication gaps, and student engagement challenges.",
+            col_w, C_AMBER), _sp(5)]
+
+    story += [_sp(6)]
+
+    # ── SECTION 3: TRENDS ─────────────────────────────────────────────────────
+    story += [
+        KeepTogether([_section_banner("3.  TRENDS — AI PERSONALISED LEARNING RISING", "📈", C_PURPLE, col_w)]),
+        _sp(6),
+    ]
+    if trends_list:
+        for i, trend in enumerate(trends_list):
+            story += [KeepTogether([_trend_card(trend, i, col_w)]), _sp(4)]
+    else:
+        for i, trend in enumerate([
+            "AI-powered personalised learning platforms are seeing rapid adoption across K-12 and higher education.",
+            "Hybrid learning models combining online and offline instruction are becoming the new standard.",
+            "Vernacular EdTech content is experiencing a surge in demand across tier-2 and tier-3 cities.",
+            "Gamification mechanics are proving effective in improving student retention and engagement.",
+        ]):
+            story += [KeepTogether([_trend_card(trend, i, col_w)]), _sp(4)]
+
+    story += [_sp(6)]
+
+    # ── SECTION 4: SUGGESTED ACTIONS ─────────────────────────────────────────
+    story += [
+        KeepTogether([_section_banner("4.  SUGGESTED ACTIONS", "⚡", C_GREEN, col_w)]),
+        _sp(6),
+    ]
+    if actions_list:
+        for i, action in enumerate(actions_list, 1):
+            story += [KeepTogether([_action_card(action, i, col_w)]), _sp(4)]
+    else:
+        for i, action in enumerate([
+            "Evaluate AI tutoring tools and pilot with a small student cohort to measure engagement impact.",
+            "Conduct a competitive audit of top EdTech platforms to identify feature gaps in your offering.",
+            "Survey teachers and students to surface top three operational pain points for immediate resolution.",
+            "Explore partnerships with vernacular content providers to expand your addressable market.",
+        ], 1):
+            story += [KeepTogether([_action_card(action, i, col_w)]), _sp(4)]
+
+    story += [_sp(8)]
+
+    # ── CONCLUSION ────────────────────────────────────────────────────────────
+    brief = _clean(data.get("daily_brief","") or data.get("fresh",{}).get("daily_brief",""), 40)
+    if brief:
+        conclusion = Table(
+            [[Paragraph("<b>Executive Summary</b>", _s("es", fontSize=10, textColor=C_NAVY,
+                                                        fontName="Helvetica-Bold")),
+              Paragraph(brief, S["card_body"])]],
+            colWidths=[32*mm, col_w - 36*mm],
+            style=TableStyle([
+                ("BACKGROUND",    (0,0), (-1,-1), colors.HexColor("#eff6ff")),
+                ("BOX",           (0,0), (-1,-1), 1.5, C_BLUE),
+                ("VALIGN",        (0,0), (-1,-1), "TOP"),
+                ("LEFTPADDING",   (0,0), (-1,-1), 12),
+                ("RIGHTPADDING",  (0,0), (-1,-1), 12),
+                ("TOPPADDING",    (0,0), (-1,-1), 10),
+                ("BOTTOMPADDING", (0,0), (-1,-1), 10),
+                ("ROUNDEDCORNERS",[6]),
+            ])
+        )
+        story += [conclusion]
+
     doc.build(story)
     buf.seek(0)
     return buf.read()

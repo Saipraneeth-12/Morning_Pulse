@@ -77,7 +77,7 @@ _exhausted: set = set()
 
 
 def _scrape_competitor(name: str, queries: list) -> list:
-    """Scrape news for a specific competitor from multiple sources."""
+    """Scrape news for a specific competitor from multiple sources including LinkedIn."""
     articles = []
     seen = set()
 
@@ -107,7 +107,51 @@ def _scrape_competitor(name: str, queries: list) -> list:
         except Exception:
             pass
 
-        # NewsData.io
+        # Google News RSS — LinkedIn-specific query for this competitor
+        try:
+            linkedin_q = f"{q} linkedin announcement"
+            url = f"https://news.google.com/rss/search?q={linkedin_q.replace(' ', '+')}&hl=en-US&gl=US&ceid=US:en"
+            feed = feedparser.parse(url)
+            for e in feed.entries[:3]:
+                title    = e.get("title", "").strip()
+                raw_link = e.get("link", "")
+                if title and title not in seen:
+                    seen.add(title)
+                    import email.utils, re, requests as _req
+                    pub = ""
+                    try:
+                        t = email.utils.parsedate_to_datetime(e.published)
+                        pub = t.strftime("%b %d, %Y")
+                    except Exception:
+                        pub = e.get("published", "")[:16]
+
+                    # Resolve Google redirect → real URL
+                    real_link = raw_link
+                    try:
+                        resp = _req.get(
+                            raw_link, timeout=5, allow_redirects=True,
+                            headers={"User-Agent": "Mozilla/5.0 (compatible; MorningPulseBot/1.0)"},
+                        )
+                        real_link = resp.url
+                        if "google.com" in real_link:
+                            m = re.search(r'href="(https?://(?!.*google\.com)[^"]+)"', resp.text)
+                            if m:
+                                real_link = m.group(1)
+                    except Exception:
+                        pass
+
+                    source = "LinkedIn" if "linkedin.com" in real_link else "Google News (LinkedIn)"
+                    articles.append({
+                        "title": title,
+                        "link": real_link,
+                        "source": source,
+                        "published_date": pub,
+                        "competitor": name,
+                    })
+        except Exception:
+            pass
+
+        # NewsData.io — general
         try:
             r = requests.get(
                 "https://newsdata.io/api/1/news",
@@ -137,6 +181,55 @@ def _scrape_competitor(name: str, queries: list) -> list:
         except Exception:
             pass
 
+        # NewsData.io — LinkedIn domain filter for this competitor
+        try:
+            r = requests.get(
+                "https://newsdata.io/api/1/news",
+                params={
+                    "apikey": NEWSDATA_KEY,
+                    "q": q,
+                    "language": "en",
+                    "size": 2,
+                    "domainurl": "linkedin.com",
+                },
+                timeout=8,
+            )
+            if r.status_code == 200:
+                for art in r.json().get("results", []):
+                    title = art.get("title", "").strip()
+                    if title and title not in seen:
+                        seen.add(title)
+                        from datetime import datetime
+                        raw = art.get("pubDate", "")
+                        pub = ""
+                        try:
+                            pub = datetime.strptime(raw[:10], "%Y-%m-%d").strftime("%b %d, %Y")
+                        except Exception:
+                            pub = raw[:10]
+                        articles.append({
+                            "title": title,
+                            "link": art.get("link", ""),
+                            "source": "LinkedIn",
+                            "published_date": pub,
+                            "description": (art.get("description") or "")[:300],
+                            "competitor": name,
+                        })
+        except Exception:
+            pass
+
+    # Guaranteed fallback: always include at least one LinkedIn search link
+    has_linkedin = any("linkedin" in a.get("source", "").lower() or
+                       "linkedin.com" in a.get("link", "") for a in articles)
+    if not has_linkedin:
+        articles.append({
+            "title": f"{name} — Latest Updates on LinkedIn",
+            "link": f"https://www.linkedin.com/search/results/content/?keywords={name.replace(' ', '%20')}%20edtech",
+            "source": "LinkedIn",
+            "published_date": "",
+            "description": f"View latest posts and announcements from {name} on LinkedIn.",
+            "competitor": name,
+        })
+
     return articles
 
 
@@ -161,6 +254,7 @@ Analyze these recent news articles about {competitor_name} and determine:
 2. How does this threaten a {role}?
 3. What exact counter-action should the {role} take in the next 7 days?
 
+IMPORTANT: Prefer articles sourced from "LinkedIn" if available — these are direct professional announcements.
 Only return data if there is a REAL, SPECIFIC, RECENT action by {competitor_name}.
 If articles are old news or irrelevant, return null for "move".
 
@@ -185,7 +279,7 @@ Return ONLY valid JSON, no markdown:
 
 If no real recent move found, return: {{"competitor": "{competitor_name}", "move": null}}
 
-ARTICLES:
+ARTICLES (LinkedIn sources marked):
 {trimmed}
 """
 

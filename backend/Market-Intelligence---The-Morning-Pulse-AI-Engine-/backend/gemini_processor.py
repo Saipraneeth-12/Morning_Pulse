@@ -91,6 +91,7 @@ def analyze(news, role):
             "source":      n.get("source", ""),
             "category":    n.get("_category", "general"),
             "description": n.get("description", "")[:300],
+            "score":       round(n.get("score", 0), 1),
         }
         for n in news
     ]
@@ -98,10 +99,16 @@ def analyze(news, role):
     prompt = f"""
 You are an elite AI Market Intelligence Strategist for a {role}.
 
-Analyze these real-time articles. Each article has a category tag:
+Analyze these real-time articles. Each article has a category tag and source:
 - "competitor": competitor updates, product launches, funding, acquisitions
-- "pain_point": user/teacher frustrations, school problems
+- "pain_point": user/teacher frustrations, school problems (often from Reddit)
 - "tech_trend": emerging AI/tech trends in education
+
+CRITICAL SOURCE DIVERSITY RULE:
+- You MUST include articles from ALL available sources: Reddit, LinkedIn, Hacker News, Google News, Guardian, EdSurge, etc.
+- Do NOT only pick Google News articles. Reddit posts reveal real user pain points. LinkedIn posts reveal professional announcements.
+- If a Reddit post or LinkedIn article is in the input, it MUST appear in top_articles if relevant.
+- Aim for at least 1 Reddit article and 1 LinkedIn article in top_articles if they exist in the input.
 
 Your job: extract maximum business intelligence for a {role}.
 Every insight must be specific, actionable, and directly relevant.
@@ -109,6 +116,7 @@ Every insight must be specific, actionable, and directly relevant.
 STEP 1: Filter — keep only relevant articles. Remove generic PR noise, politics, sports, entertainment.
 STEP 2: Deduplicate — merge same-story articles.
 STEP 3: Prioritize — rank by: funding/acquisition signals > product launches > AI adoption > pain points > trends.
+         IMPORTANT: Reddit pain points and LinkedIn announcements are HIGH priority — include them.
 STEP 4: For each top article fill all fields with real analysis.
 STEP 5: Write a CEO-style daily_brief (2-3 sentences) for a {role}.
 STEP 6: All lists must be specific to {role}. Minimum 4 items per list.
@@ -138,7 +146,7 @@ Return ONLY valid JSON. No markdown. No text outside JSON:
   "hiring_signals": []
 }}
 
-NEWS ARTICLES:
+NEWS ARTICLES (include Reddit and LinkedIn sources in top_articles):
 {trimmed}
 """
 
@@ -211,19 +219,19 @@ def generate_trends_forecast(news, role):
     ]
 
     prompt = f"""
-You are an elite Market Intelligence Analyst forecasting trends for a {role}.
+You are an elite Market Intelligence Analyst identifying trends for a {role} based on TODAY'S news.
 
-Analyze these real-time articles and identify 6 key trends that will shape the next 12 months.
+Analyze these real-time articles scraped from Morning Pulse and identify 6 key trends visible RIGHT NOW.
 
 For each trend provide:
 - name: Short, punchy trend name (2-4 words)
-- growth: Projected 12-month growth percentage (-50 to +500)
-- confidence: Your confidence in this forecast (70-99%)
+- growth: Current momentum percentage (-50 to +500) based on how much this topic appears in today's news
+- confidence: Your confidence in this trend (70-99%)
 - color: One of these exact values: "oklch(0.7 0.24 255)", "oklch(0.72 0.27 340)", "oklch(0.85 0.18 200)", "oklch(0.78 0.2 155)", "oklch(0.82 0.17 75)", "oklch(0.65 0.28 300)"
-- desc: One-sentence description of what this trend means for a {role}
-- forecast: Array of 12 numbers (one per month) showing projected demand index (0-100)
+- desc: One-sentence description of what this trend means for a {role} based on today's news
+- weekly_activity: Array of exactly 7 numbers (Mon to Sun) showing article activity/signal strength for this trend over the past 7 days (0-100). Day 7 (today) should reflect the most articles. Base this on the news volume and recency of articles about this trend.
 
-Focus on trends specific to {role}:
+Focus on trends visible in TODAY'S scraped articles for {role}:
 - Institute Owner: AI tutoring, hybrid learning, LMS adoption, vernacular content, gamification
 - Backend Developer: Edge runtimes, AI inference APIs, TypeScript adoption, real-time APIs, Rust
 - Data Engineer: Streaming pipelines, lakehouse patterns, AI/ML pipelines, data contracts, dbt
@@ -240,12 +248,12 @@ Return ONLY valid JSON. No markdown:
       "confidence": 0,
       "color": "",
       "desc": "",
-      "forecast": [40, 45, 52, 58, 65, 72, 78, 84, 89, 93, 96, 98]
+      "weekly_activity": [30, 35, 42, 55, 60, 72, 85]
     }}
   ]
 }}
 
-NEWS ARTICLES:
+TODAY'S MORNING PULSE ARTICLES:
 {trimmed}
 """
 
@@ -254,17 +262,19 @@ NEWS ARTICLES:
         if "```" in text:
             text = text.split("```json")[-1].split("```")[0].strip()
         result = json.loads(text)
-        
+
         if "trends" not in result or not isinstance(result["trends"], list):
             raise ValueError("Invalid trends response format")
-        
-        # Validate each trend has required fields
+
         for trend in result["trends"]:
-            if not all(k in trend for k in ["name", "growth", "confidence", "color", "desc", "forecast"]):
+            if not all(k in trend for k in ["name", "growth", "confidence", "color", "desc", "weekly_activity"]):
                 raise ValueError("Missing required trend fields")
-            if not isinstance(trend["forecast"], list) or len(trend["forecast"]) != 12:
-                trend["forecast"] = [40 + i * 5 for i in range(12)]  # fallback
-        
+            wa = trend.get("weekly_activity", [])
+            if not isinstance(wa, list) or len(wa) != 7:
+                trend["weekly_activity"] = [30 + i * 10 for i in range(7)]
+            # Keep forecast as alias for backward compat
+            trend["forecast"] = trend["weekly_activity"]
+
         return result
     except Exception as e:
         print(f"[gemini] trends forecast failed: {e}")
@@ -287,54 +297,59 @@ def _empty_trends_response(role):
 
 
 def _fallback_trends_response(role):
-    """Fallback trends when AI analysis fails."""
+    """Fallback trends when AI analysis fails — uses 7-day weekly_activity."""
     base_trends = {
         "Institute Owner": [
-            {"name": "AI Tutoring", "growth": 312, "confidence": 96, "color": "oklch(0.7 0.24 255)", "desc": "Personalized AI tutors for K-12 and competitive exam prep"},
-            {"name": "Hybrid Learning", "growth": 187, "confidence": 91, "color": "oklch(0.72 0.27 340)", "desc": "Blended online-offline models gaining traction"},
-            {"name": "LMS Adoption", "growth": 142, "confidence": 88, "color": "oklch(0.85 0.18 200)", "desc": "School management + LMS integration demand"},
-            {"name": "Vernacular EdTech", "growth": 248, "confidence": 94, "color": "oklch(0.78 0.2 155)", "desc": "Regional language content demand surging"},
-            {"name": "Gamification", "growth": 96, "confidence": 79, "color": "oklch(0.82 0.17 75)", "desc": "Engagement mechanics driving retention"},
-            {"name": "Parent Analytics", "growth": 64, "confidence": 71, "color": "oklch(0.65 0.28 300)", "desc": "Parent-facing dashboards for tracking"},
+            {"name": "AI Tutoring",      "growth": 312, "confidence": 96, "color": "oklch(0.7 0.24 255)",  "desc": "Personalized AI tutors for K-12 and competitive exam prep"},
+            {"name": "Hybrid Learning",  "growth": 187, "confidence": 91, "color": "oklch(0.72 0.27 340)", "desc": "Blended online-offline models gaining traction"},
+            {"name": "LMS Adoption",     "growth": 142, "confidence": 88, "color": "oklch(0.85 0.18 200)", "desc": "School management + LMS integration demand"},
+            {"name": "Vernacular EdTech","growth": 248, "confidence": 94, "color": "oklch(0.78 0.2 155)",  "desc": "Regional language content demand surging"},
+            {"name": "Gamification",     "growth": 96,  "confidence": 79, "color": "oklch(0.82 0.17 75)",  "desc": "Engagement mechanics driving retention"},
+            {"name": "Parent Analytics", "growth": 64,  "confidence": 71, "color": "oklch(0.65 0.28 300)", "desc": "Parent-facing dashboards for tracking"},
         ],
         "Backend Developer": [
-            {"name": "Edge Runtimes", "growth": 287, "confidence": 94, "color": "oklch(0.7 0.24 255)", "desc": "Bun, Deno replacing Node.js for new projects"},
-            {"name": "AI Inference APIs", "growth": 342, "confidence": 97, "color": "oklch(0.72 0.27 340)", "desc": "Serverless AI inference demand exploding"},
+            {"name": "Edge Runtimes",    "growth": 287, "confidence": 94, "color": "oklch(0.7 0.24 255)",  "desc": "Bun, Deno replacing Node.js for new projects"},
+            {"name": "AI Inference APIs","growth": 342, "confidence": 97, "color": "oklch(0.72 0.27 340)", "desc": "Serverless AI inference demand exploding"},
             {"name": "TypeScript-First", "growth": 156, "confidence": 92, "color": "oklch(0.85 0.18 200)", "desc": "Full-stack TypeScript in enterprise"},
-            {"name": "Real-time APIs", "growth": 198, "confidence": 89, "color": "oklch(0.78 0.2 155)", "desc": "WebSockets/SSE becoming standard"},
-            {"name": "Rust for APIs", "growth": 124, "confidence": 83, "color": "oklch(0.82 0.17 75)", "desc": "Rust adoption for performance-critical services"},
-            {"name": "GraphQL Decline", "growth": -34, "confidence": 76, "color": "oklch(0.65 0.28 300)", "desc": "REST + tRPC replacing GraphQL"},
+            {"name": "Real-time APIs",   "growth": 198, "confidence": 89, "color": "oklch(0.78 0.2 155)",  "desc": "WebSockets/SSE becoming standard"},
+            {"name": "Rust for APIs",    "growth": 124, "confidence": 83, "color": "oklch(0.82 0.17 75)",  "desc": "Rust adoption for performance-critical services"},
+            {"name": "GraphQL Decline",  "growth": -34, "confidence": 76, "color": "oklch(0.65 0.28 300)", "desc": "REST + tRPC replacing GraphQL"},
         ],
         "Data Engineer": [
-            {"name": "Streaming-First", "growth": 298, "confidence": 95, "color": "oklch(0.7 0.24 255)", "desc": "Real-time pipelines replacing batch"},
-            {"name": "Lakehouse Pattern", "growth": 234, "confidence": 93, "color": "oklch(0.72 0.27 340)", "desc": "Unified storage + compute architecture"},
-            {"name": "AI/ML Pipelines", "growth": 312, "confidence": 96, "color": "oklch(0.85 0.18 200)", "desc": "Feature stores and ML tooling demand"},
-            {"name": "Data Contracts", "growth": 178, "confidence": 87, "color": "oklch(0.78 0.2 155)", "desc": "Schema enforcement becoming standard"},
-            {"name": "Reverse ETL", "growth": 142, "confidence": 84, "color": "oklch(0.82 0.17 75)", "desc": "Syncing warehouse data to operational tools"},
-            {"name": "dbt Adoption", "growth": 267, "confidence": 94, "color": "oklch(0.65 0.28 300)", "desc": "dbt as standard transformation layer"},
+            {"name": "Streaming-First",  "growth": 298, "confidence": 95, "color": "oklch(0.7 0.24 255)",  "desc": "Real-time pipelines replacing batch"},
+            {"name": "Lakehouse Pattern","growth": 234, "confidence": 93, "color": "oklch(0.72 0.27 340)", "desc": "Unified storage + compute architecture"},
+            {"name": "AI/ML Pipelines",  "growth": 312, "confidence": 96, "color": "oklch(0.85 0.18 200)", "desc": "Feature stores and ML tooling demand"},
+            {"name": "Data Contracts",   "growth": 178, "confidence": 87, "color": "oklch(0.78 0.2 155)",  "desc": "Schema enforcement becoming standard"},
+            {"name": "Reverse ETL",      "growth": 142, "confidence": 84, "color": "oklch(0.82 0.17 75)",  "desc": "Syncing warehouse data to operational tools"},
+            {"name": "dbt Adoption",     "growth": 267, "confidence": 94, "color": "oklch(0.65 0.28 300)", "desc": "dbt as standard transformation layer"},
         ],
         "Founder / Entrepreneur": [
-            {"name": "AI-Native SaaS", "growth": 387, "confidence": 97, "color": "oklch(0.7 0.24 255)", "desc": "AI-first products commanding premium valuations"},
-            {"name": "Vertical AI", "growth": 312, "confidence": 95, "color": "oklch(0.72 0.27 340)", "desc": "Domain-specific AI outperforming horizontal"},
-            {"name": "B2B EdTech", "growth": 234, "confidence": 92, "color": "oklch(0.85 0.18 200)", "desc": "Enterprise learning platforms growing 67% ARR"},
-            {"name": "Vernacular Markets", "growth": 198, "confidence": 89, "color": "oklch(0.78 0.2 155)", "desc": "$2.1B untapped vernacular opportunity"},
-            {"name": "Creator Economy", "growth": 156, "confidence": 84, "color": "oklch(0.82 0.17 75)", "desc": "Educators building $1M+ businesses"},
-            {"name": "Micro-SaaS", "growth": 124, "confidence": 81, "color": "oklch(0.65 0.28 300)", "desc": "Niche, high-margin SaaS gaining traction"},
+            {"name": "AI-Native SaaS",   "growth": 387, "confidence": 97, "color": "oklch(0.7 0.24 255)",  "desc": "AI-first products commanding premium valuations"},
+            {"name": "Vertical AI",      "growth": 312, "confidence": 95, "color": "oklch(0.72 0.27 340)", "desc": "Domain-specific AI outperforming horizontal"},
+            {"name": "B2B EdTech",       "growth": 234, "confidence": 92, "color": "oklch(0.85 0.18 200)", "desc": "Enterprise learning platforms growing 67% ARR"},
+            {"name": "Vernacular Markets","growth": 198,"confidence": 89, "color": "oklch(0.78 0.2 155)",  "desc": "$2.1B untapped vernacular opportunity"},
+            {"name": "Creator Economy",  "growth": 156, "confidence": 84, "color": "oklch(0.82 0.17 75)",  "desc": "Educators building $1M+ businesses"},
+            {"name": "Micro-SaaS",       "growth": 124, "confidence": 81, "color": "oklch(0.65 0.28 300)", "desc": "Niche, high-margin SaaS gaining traction"},
         ],
         "Product Builder": [
-            {"name": "AI Agents", "growth": 412, "confidence": 97, "color": "oklch(0.7 0.24 255)", "desc": "Autonomous agents completing multi-step tasks"},
+            {"name": "AI Agents",        "growth": 412, "confidence": 97, "color": "oklch(0.7 0.24 255)",  "desc": "Autonomous agents completing multi-step tasks"},
             {"name": "Voice Interfaces", "growth": 287, "confidence": 93, "color": "oklch(0.72 0.27 340)", "desc": "Voice-first UX patterns emerging"},
-            {"name": "No-Code AI", "growth": 234, "confidence": 91, "color": "oklch(0.85 0.18 200)", "desc": "AI-assisted no-code enabling non-technical builders"},
-            {"name": "Gamification", "growth": 178, "confidence": 87, "color": "oklch(0.78 0.2 155)", "desc": "Streak mechanics driving retention"},
-            {"name": "Collaborative AI", "growth": 198, "confidence": 89, "color": "oklch(0.82 0.17 75)", "desc": "Real-time AI collaboration features"},
-            {"name": "Micro-Interactions", "growth": 124, "confidence": 82, "color": "oklch(0.65 0.28 300)", "desc": "Delightful animations improving UX"},
+            {"name": "No-Code AI",       "growth": 234, "confidence": 91, "color": "oklch(0.85 0.18 200)", "desc": "AI-assisted no-code enabling non-technical builders"},
+            {"name": "Gamification",     "growth": 178, "confidence": 87, "color": "oklch(0.78 0.2 155)",  "desc": "Streak mechanics driving retention"},
+            {"name": "Collaborative AI", "growth": 198, "confidence": 89, "color": "oklch(0.82 0.17 75)",  "desc": "Real-time AI collaboration features"},
+            {"name": "Micro-Interactions","growth": 124,"confidence": 82, "color": "oklch(0.65 0.28 300)", "desc": "Delightful animations improving UX"},
         ],
     }
-    
+
     trends = base_trends.get(role, base_trends["Institute Owner"])
-    
-    # Add forecast arrays
+
+    # 7-day weekly_activity — rising pattern toward today (day 7)
     for i, trend in enumerate(trends):
-        trend["forecast"] = [40 + j * (5 + i * 2) + (j % 3) * 3 for j in range(12)]
-    
+        base = 20 + i * 5
+        trend["weekly_activity"] = [
+            min(100, base + j * (8 + i * 2) + (j % 2) * 4)
+            for j in range(7)
+        ]
+        trend["forecast"] = trend["weekly_activity"]  # backward compat
+
     return {"trends": trends}

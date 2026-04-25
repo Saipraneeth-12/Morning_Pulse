@@ -100,6 +100,7 @@ ROLE_AMPLIFIERS = {
 
 # ── Source authority scores ───────────────────────────────────────────────────
 SOURCE_AUTHORITY = {
+    # Tier 1 — Premium editorial sources
     "The Guardian":    10,
     "TechCrunch":       9,
     "Forbes":           9,
@@ -110,8 +111,14 @@ SOURCE_AUTHORITY = {
     "EdSurge":          8,
     "EdTech Magazine":  8,
     "MIT News":         8,
+    # Tier 2 — Community & professional signals (high intent)
+    "LinkedIn":         8,   # Professional announcements — high signal
+    "Reddit":           7,   # Real user pain points — high relevance
+    "Hacker News":      7,   # Tech community — high signal
+    # Tier 3 — Aggregators
     "Google News":      5,
     "NewsData":         5,
+    "Google News (LinkedIn)": 6,  # LinkedIn-sourced via Google News
 }
 
 
